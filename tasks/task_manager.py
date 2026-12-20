@@ -8,6 +8,21 @@ Her fonksiyonun pass kısmını doldur. Testleri çalıştır, hepsi geçene kad
 iterate et: `python watch.py` veya `pytest tests/test_question.py -v`
 """
 
+import pandas as pd
+import seaborn as sns
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+)
+from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
 
 # 1. Titanic veri setini yükle
 def load_titanic_data():
@@ -20,7 +35,11 @@ def load_titanic_data():
             'target_col': 'survived' (str)
         }
     """
-    pass
+    df = sns.load_dataset('titanic')
+    return {
+        'df': df,
+        'target_col': 'survived',
+    }
 
 
 # 2. Veriyi keşfet
@@ -41,7 +60,17 @@ def explore_data(df):
 
     İpucu: df.isnull().sum() → series, df['survived'].value_counts() → series
     """
-    pass
+    missing_series = df.isnull().sum()
+    missing = {col: int(count) for col, count in missing_series.items() if count > 0}
+    class_distribution = {
+        int(k): int(v) for k, v in df['survived'].value_counts().items()
+    }
+    return {
+        'shape': tuple(df.shape),
+        'missing': missing,
+        'class_distribution': class_distribution,
+        'survival_rate': float(df['survived'].mean()),
+    }
 
 
 # 3. Missing değerleri doldur
@@ -60,7 +89,14 @@ def handle_missing(df):
     Returns:
         pandas DataFrame: missing değerleri doldurulmuş yeni df
     """
-    pass
+    df_clean = df.copy()
+    df_clean['age'] = df_clean['age'].fillna(df_clean['age'].median())
+    df_clean['embarked'] = df_clean['embarked'].fillna(df_clean['embarked'].mode()[0])
+    if isinstance(df_clean['deck'].dtype, pd.CategoricalDtype):
+        if 'Unknown' not in df_clean['deck'].cat.categories:
+            df_clean['deck'] = df_clean['deck'].cat.add_categories('Unknown')
+    df_clean['deck'] = df_clean['deck'].fillna('Unknown')
+    return df_clean
 
 
 # 4. Feature ve target ayır
@@ -79,7 +115,10 @@ def select_features(df):
             X: DataFrame (n, 7) seçilen feature'lar
             y: Series (n,) survived
     """
-    pass
+    feature_cols = ['pclass', 'sex', 'age', 'sibsp', 'parch', 'fare', 'embarked']
+    X = df[feature_cols].copy()
+    y = df['survived'].copy()
+    return X, y
 
 
 # 5. Kategorik feature'ları encode et
@@ -98,7 +137,12 @@ def encode_categoricals(X):
     İpucu: pd.get_dummies(X, columns=['embarked'], drop_first=True)
            ile embarked_Q ve embarked_S kolonları üretilir.
     """
-    pass
+    X_encoded = X.copy()
+    X_encoded['sex'] = X_encoded['sex'].map({'male': 0, 'female': 1})
+    X_encoded = pd.get_dummies(
+        X_encoded, columns=['embarked'], drop_first=True, dtype=int
+    )
+    return X_encoded
 
 
 # 6. Train-test split
@@ -112,7 +156,7 @@ def split_data(X, y):
     Returns:
         tuple: (X_train, X_test, y_train, y_test)
     """
-    pass
+    return train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 
 
 # 7. Pipeline kur (Scaler + Logistic Regression)
@@ -125,7 +169,10 @@ def build_pipeline():
     Returns:
         sklearn.pipeline.Pipeline: henüz fit edilmemiş pipeline
     """
-    pass
+    return Pipeline([
+        ('scaler', StandardScaler()),
+        ('lr', LogisticRegression(max_iter=1000, random_state=42)),
+    ])
 
 
 # 8. Pipeline'ı eğit
@@ -136,7 +183,8 @@ def train_model(pipeline, X_train, y_train):
     Returns:
         sklearn.pipeline.Pipeline: fit edilmiş pipeline
     """
-    pass
+    pipeline.fit(X_train, y_train)
+    return pipeline
 
 
 # 9. Modeli değerlendir (default threshold = 0.5)
@@ -156,7 +204,14 @@ def evaluate_model(pipeline, X_test, y_test):
     İpucu: sklearn.metrics → accuracy_score, precision_score, recall_score,
            f1_score, confusion_matrix
     """
-    pass
+    y_pred = pipeline.predict(X_test)
+    return {
+        'accuracy': float(accuracy_score(y_test, y_pred)),
+        'precision': float(precision_score(y_test, y_pred)),
+        'recall': float(recall_score(y_test, y_pred)),
+        'f1': float(f1_score(y_test, y_pred)),
+        'confusion_matrix': confusion_matrix(y_test, y_pred),
+    }
 
 
 # 10. Coefficient'ları çek ve sırala
@@ -176,7 +231,9 @@ def get_coefficients(pipeline, feature_names):
     İpucu: pipeline.named_steps['lr'].coef_[0] → 1D array
            sorted(..., key=lambda x: abs(x[1]), reverse=True)
     """
-    pass
+    coefs = pipeline.named_steps['lr'].coef_[0]
+    paired = [(name, float(coef)) for name, coef in zip(feature_names, coefs)]
+    return sorted(paired, key=lambda x: abs(x[1]), reverse=True)
 
 
 # 11. Yeni yolcu için tahmin
@@ -200,7 +257,15 @@ def predict_passenger(pipeline, passenger_dict):
            pipeline.predict(...)[0] → int.
            pipeline.predict_proba(...)[0, 1] → positive class olasılığı.
     """
-    pass
+    passenger_df = pd.DataFrame([passenger_dict])
+    if hasattr(pipeline, 'feature_names_in_'):
+        passenger_df = passenger_df[list(pipeline.feature_names_in_)]
+    predicted = int(pipeline.predict(passenger_df)[0])
+    probability = float(pipeline.predict_proba(passenger_df)[0, 1])
+    return {
+        'predicted': predicted,
+        'probability': probability,
+    }
 
 
 # 12. Hedef recall için threshold bul
@@ -224,7 +289,20 @@ def find_threshold_for_recall(pipeline, X_test, y_test, target_recall=0.85):
            Not: thresholds array, precisions/recalls'tan 1 kısa.
            Recall ≥ target olan indeksler içinden precision en yüksek olanı seç.
     """
-    pass
+    y_proba = pipeline.predict_proba(X_test)[:, 1]
+    precisions, recalls, thresholds = precision_recall_curve(y_test, y_proba)
+
+    precisions = precisions[:-1]
+    recalls = recalls[:-1]
+
+    valid_indices = [i for i, r in enumerate(recalls) if r >= target_recall]
+    best_idx = max(valid_indices, key=lambda i: (precisions[i], thresholds[i]))
+
+    return {
+        'threshold': float(thresholds[best_idx]),
+        'recall_achieved': float(recalls[best_idx]),
+        'precision_at_threshold': float(precisions[best_idx]),
+    }
 
 
 # 13. Belirli bir threshold ile değerlendir
@@ -246,7 +324,14 @@ def evaluate_at_threshold(pipeline, X_test, y_test, threshold):
     İpucu: y_proba = pipeline.predict_proba(X_test)[:, 1]
            y_pred = (y_proba >= threshold).astype(int)
     """
-    pass
+    y_proba = pipeline.predict_proba(X_test)[:, 1]
+    y_pred = (y_proba >= threshold).astype(int)
+    return {
+        'accuracy': float(accuracy_score(y_test, y_pred)),
+        'precision': float(precision_score(y_test, y_pred, zero_division=0)),
+        'recall': float(recall_score(y_test, y_pred, zero_division=0)),
+        'f1': float(f1_score(y_test, y_pred, zero_division=0)),
+    }
 
 
 # 14. Cross-validation
@@ -267,7 +352,12 @@ def cross_validate_model(pipeline, X, y, cv=5):
     İpucu: from sklearn.model_selection import cross_val_score
            scores = cross_val_score(pipeline, X, y, cv=cv, scoring='accuracy')
     """
-    pass
+    scores = cross_val_score(pipeline, X, y, cv=cv, scoring='accuracy')
+    return {
+        'mean_accuracy': float(scores.mean()),
+        'std_accuracy': float(scores.std()),
+        'scores': [float(s) for s in scores],
+    }
 
 
 # 15. Tüm pipeline'ı uçtan uca çalıştır
@@ -294,7 +384,40 @@ def run_pipeline():
             'sample_prediction': dict ({'predicted': ..., 'probability': ...})
         }
     """
-    pass
+    data = load_titanic_data()
+    df = handle_missing(data['df'])
+    X, y = select_features(df)
+    X_encoded = encode_categoricals(X)
+    X_train, X_test, y_train, y_test = split_data(X_encoded, y)
+
+    pipeline = build_pipeline()
+    pipeline = train_model(pipeline, X_train, y_train)
+
+    metrics = evaluate_model(pipeline, X_test, y_test)
+    coefs = get_coefficients(pipeline, list(X_encoded.columns))
+    top_3_features = coefs[:3]
+
+    sample_passenger = {
+        'pclass': 3,
+        'sex': 0,
+        'age': 22.0,
+        'sibsp': 1,
+        'parch': 0,
+        'fare': 7.25,
+        'embarked_Q': 0,
+        'embarked_S': 1,
+    }
+    sample_prediction = predict_passenger(pipeline, sample_passenger)
+
+    cv_results = cross_validate_model(build_pipeline(), X_encoded, y)
+
+    return {
+        'test_accuracy': metrics['accuracy'],
+        'test_f1': metrics['f1'],
+        'cv_mean_accuracy': cv_results['mean_accuracy'],
+        'top_3_features': top_3_features,
+        'sample_prediction': sample_prediction,
+    }
 
 
 if __name__ == "__main__":
@@ -305,3 +428,4 @@ if __name__ == "__main__":
     print(f"  CV Mean Accuracy: {result['cv_mean_accuracy']:.2%}")
     print(f"  Top 3 Features  : {result['top_3_features']}")
     print(f"  Sample Pred     : {result['sample_prediction']}")
+    
